@@ -7,8 +7,33 @@ import { DatabaseSync } from 'node:sqlite'
 import { DATA_JSON, DATA_SHEET, readWorkbookDatabase, workbookXml } from './workbook.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const dataDir = path.join(root, 'data')
+export const dataDir = process.env.VENDOR_INVENTORY_DATA_DIR
+  ? path.resolve(process.env.VENDOR_INVENTORY_DATA_DIR)
+  : path.join(root, 'data')
 fs.mkdirSync(dataDir, { recursive: true })
+restrictFolder(dataDir)
+
+// Only this Windows user (plus SYSTEM and Administrators) should read the working data.
+function restrictFolder(folder) {
+  try {
+    if (process.platform === 'win32') {
+      const user = process.env.USERNAME
+      if (!user) return
+      execFileSync('icacls', [
+        folder,
+        '/inheritance:r',
+        '/grant:r',
+        `${user}:(OI)(CI)F`,
+        'SYSTEM:(OI)(CI)F',
+        'Administrators:(OI)(CI)F',
+      ], { windowsHide: true, timeout: 10000, stdio: 'ignore' })
+    } else {
+      fs.chmodSync(folder, 0o700)
+    }
+  } catch {
+    // Leave the folder as it is when its permissions cannot be changed.
+  }
+}
 
 function documentsDir() {
   if (process.platform === 'win32') {
@@ -29,7 +54,9 @@ function documentsDir() {
   return path.join(os.homedir(), 'Documents')
 }
 
-const documents = documentsDir()
+const documents = process.env.VENDOR_INVENTORY_DOCS_DIR
+  ? path.resolve(process.env.VENDOR_INVENTORY_DOCS_DIR)
+  : documentsDir()
 fs.mkdirSync(documents, { recursive: true })
 
 export const dbPath = path.join(dataDir, 'inventory.db')
@@ -230,7 +257,7 @@ export function exportData() {
   return {
     app: 'Vendor Inventory',
     versionLabel: 'v1',
-    semver: '1.3.4',
+    semver: '1.4.0',
     exportedAt: nowLocal(),
     sites: db.prepare('SELECT id, name, created_at FROM sites ORDER BY id').all().map((row) => ({
       id: row.id,
@@ -753,6 +780,32 @@ export function saveDataFiles() {
   fs.writeFileSync(sheetTemp, workbookXml(data))
   replaceFile(jsonTemp, jsonPath)
   replaceFile(sheetTemp, sheetPath)
+}
+
+export const backupDir = path.join(dataDir, 'backups')
+const BACKUPS_KEPT = 40
+
+// A dated copy of the working database and both Excel/JSON files, made before a change
+// that removes or replaces data. Throws when the copy cannot be made.
+export function backupBeforeChange(label) {
+  fs.mkdirSync(backupDir, { recursive: true })
+  restrictFolder(backupDir)
+  const stamp = nowLocal().replace(/[-:]/g, '').replace('T', '-')
+  const safeLabel = String(label).replace(/[^a-z0-9-]/gi, '').slice(0, 30) || 'change'
+  let base = `${stamp}-${safeLabel}`
+  for (let n = 2; fs.existsSync(path.join(backupDir, `${base}.db`)); n += 1) base = `${stamp}-${safeLabel}-${n}`
+  const dbCopy = path.join(backupDir, `${base}.db`)
+  db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+  db.prepare('VACUUM INTO ?').run(dbCopy)
+  if (fs.existsSync(sheetPath)) fs.copyFileSync(sheetPath, path.join(backupDir, `${base}.xls`))
+  if (fs.existsSync(jsonPath)) fs.copyFileSync(jsonPath, path.join(backupDir, `${base}.json`))
+
+  const sets = fs.readdirSync(backupDir).filter((name) => name.endsWith('.db')).sort()
+  for (const old of sets.slice(0, Math.max(0, sets.length - BACKUPS_KEPT))) {
+    const stem = old.slice(0, -3)
+    for (const ext of ['.db', '.xls', '.json']) fs.rmSync(path.join(backupDir, `${stem}${ext}`), { force: true })
+  }
+  return dbCopy
 }
 
 function readBackup(file) {

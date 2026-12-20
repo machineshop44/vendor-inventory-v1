@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { ApiError, api } from './lib/api.ts'
+import { ApiError, api, confirmed } from './lib/api.ts'
 import { beep } from './lib/beep.ts'
 import { currentMonth, formatMonth, formatWhen } from './lib/format.ts'
 import type { Item, Mode, Report, ScanResult, ShelfRow, Site, SiteView, UndoResult } from './lib/types.ts'
@@ -25,7 +25,8 @@ type PartFields = {
 }
 
 export default function App() {
-  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [status, setStatus] = useState<'loading' | 'login' | 'ready' | 'error'>('loading')
+  const [loadKey, setLoadKey] = useState(0)
   const [loadError, setLoadError] = useState('')
   const [sites, setSites] = useState<Site[]>([])
   const [siteId, setSiteId] = useState<number | null>(null)
@@ -46,13 +47,17 @@ export default function App() {
       })
       .catch((err: unknown) => {
         if (cancel) return
+        if (err instanceof ApiError && err.code === 'login_required') {
+          setStatus('login')
+          return
+        }
         setLoadError(err instanceof Error ? err.message : 'The inventory did not open.')
         setStatus('error')
       })
     return () => {
       cancel = true
     }
-  }, [])
+  }, [loadKey])
 
   useEffect(() => {
     if (siteId != null) localStorage.setItem(SITE_KEY, String(siteId))
@@ -62,7 +67,7 @@ export default function App() {
     api<{ urls: string[] }>('/api/share')
       .then((data) => setShareUrls(data.urls))
       .catch(() => setShareUrls([]))
-  }, [])
+  }, [loadKey])
 
   const site = sites.find((item) => item.id === siteId) ?? null
 
@@ -89,7 +94,7 @@ export default function App() {
 
   async function deleteSite() {
     if (siteId == null) return
-    await api(`/api/sites/${siteId}`, { method: 'DELETE' })
+    await api(`/api/sites/${siteId}`, { method: 'DELETE', headers: await confirmed('delete-site') })
     const next = sites.filter((item) => item.id !== siteId)
     setSites(next)
     setSiteId(next[0]?.id ?? null)
@@ -99,6 +104,7 @@ export default function App() {
   async function importFile(payload: unknown) {
     await api('/api/import', {
       method: 'POST',
+      headers: await confirmed('import'),
       body: JSON.stringify(payload),
     })
     const next = await api<Site[]>('/api/sites')
@@ -117,6 +123,9 @@ export default function App() {
       </header>
       <main>
         {status === 'loading' && <p className="quiet">Opening the inventory…</p>}
+        {status === 'login' && (
+          <Login onDone={() => { setStatus('loading'); setLoadKey((key) => key + 1) }} />
+        )}
         {status === 'error' && <p className="form-error">{loadError}</p>}
         {status === 'ready' && <DataBar hasData={sites.length > 0} onImport={importFile} />}
         {status === 'ready' && sites.length === 0 && <Welcome onCreate={createSite} />}
@@ -141,6 +150,48 @@ export default function App() {
         )}
       </footer>
     </div>
+  )
+}
+
+function Login({ onDone }: { onDone: () => void }) {
+  const [code, setCode] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    if (!code.trim()) {
+      setError('Enter the access code.')
+      return
+    }
+    setBusy(true)
+    setError('')
+    try {
+      await api('/api/login', { method: 'POST', body: JSON.stringify({ code }) })
+      onDone()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Try that again.')
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form className="welcome" onSubmit={submit}>
+      <h2>Enter the access code</h2>
+      <p>The person who runs this inventory on their computer has the code.</p>
+      <label className="field">
+        <span>Access code</span>
+        <input
+          value={code}
+          onChange={(event) => setCode(event.target.value)}
+          autoFocus
+          autoComplete="off"
+          maxLength={20}
+        />
+      </label>
+      {error && <p className="form-error">{error}</p>}
+      <button className="btn" type="submit" disabled={busy}>Open</button>
+    </form>
   )
 }
 
@@ -559,6 +610,7 @@ function ScanPage({ site }: { site: Site }) {
   async function onRemove(itemIds: number[]) {
     await api('/api/inventory/remove', {
       method: 'POST',
+      headers: await confirmed('remove'),
       body: JSON.stringify({ siteId: site.id, itemIds }),
     })
     setResult({ kind: 'idle' })
@@ -566,7 +618,7 @@ function ScanPage({ site }: { site: Site }) {
   }
 
   async function onClear() {
-    await api(`/api/sites/${site.id}/clear`, { method: 'POST' })
+    await api(`/api/sites/${site.id}/clear`, { method: 'POST', headers: await confirmed('clear') })
     setResult({ kind: 'idle' })
     setRefreshKey((key) => key + 1)
   }

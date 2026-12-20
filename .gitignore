@@ -6,3 +6,6 @@ data/*.db-shm
 data/*.json
 data/*.xls
 *.tsbuildinfo
+data/backups/
+data/audit.log
+data/access.json
