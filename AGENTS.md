@@ -29,7 +29,26 @@ What it does: scan parts in/out per site with vendor/model/ticket, monthly repor
 - DONE — Confirmation tokens: destructive actions already required one-time confirmation tokens. They are now also tied to the signed-in browser session and, for delete site / clear site / remove items, to the site they were requested for, so a leaked token cannot be replayed by another session or against another site. Imports are capped at 1,000 sites, 50,000 parts and 200,000 scans; quantities above 1,000,000, oversized ids, and impossible dates are rejected. The 4 MB request limit still applies. Tests added.
 - DONE — Tests for `server/db.mjs`: `server/db.test.mjs` covers CSV neutralization, normal text, negative counts, import round-trip, row/qty/id limits, bad timestamps, and that a rejected import changes nothing. `npm test` runs both test files.
 
-Still open from the 2026-12-30 audit (not part of this pass): plaintext Excel/JSON copies in Documents, the unauthenticated portable download in LAN mode, full paths from `/api/data-file`, the portable HTML drifting from the server app (its import has no new limits), and shorter LAN sessions.
+See the complete "Still open" list in the 2026-12-31 follow-up pass below.
+
+## 2026-12-31 follow-up pass
+
+- DONE — Completed the list of remaining work below.
+
+### Still open (complete list as of 2026-12-31 follow-up)
+
+- STILL NEEDS WORK — LAN mode still sends the access code, session cookie, and inventory over unencrypted HTTP. The app now warns about this, but optional HTTPS has not been added, the session cookie cannot be `Secure` without it, and LAN sessions are still 12 hours long.
+- STILL NEEDS WORK — Every change writes plaintext copies of the whole inventory to Documents (`Vendor Inventory v1.json` and `.xls`, with the full database embedded in the `.xls`), outside the restricted data folder. Documents may be synced or shared. The app does not clearly warn about this and has no setting to disable or move these copies. The portable HTML also keeps its inventory in plain browser `localStorage`.
+- STILL NEEDS WORK — In LAN mode the static UI and the portable HTML file can be downloaded without signing in.
+- STILL NEEDS WORK — `/api/data-file` returns full filesystem paths to any signed-in LAN user.
+- STILL NEEDS WORK — The portable HTML (`Vendor Inventory v1.4.0.html`) is a separate copy of the app and can drift from the server version. Its import does not have the new row, quantity, id, or date limits, and its route needs `unsafe-inline` scripts in the content security policy. No portable copy is generated from the same source.
+- STILL NEEDS WORK — Confirmation tokens for removing items are tied to the site, not to the specific list of items; import tokens are tied to the session only.
+- STILL NEEDS WORK — No CI workflow runs the tests, build, or dependency audit. Dependencies use caret ranges (the lockfile pins installed versions).
+- STILL NEEDS WORK — Scan-in/out and duplicate-scan behavior and reports still have limited direct test coverage; the new tests cover CSV export and imports.
+- STILL NEEDS WORK — Every server 500 error from the request handlers still says "The scan was not saved", even for non-scan actions.
+- STILL NEEDS WORK — UI: no clear "you are on the shared copy" banner for a second LAN user; scan errors are not in a `role="alert"` region and do not move focus; report tables have no sticky header or phone scrolling hint; muted helper text is still small and low-contrast; there is no first-run sample site.
+- STILL NEEDS WORK — An older commit records a personal email address as the commit author. Git history was not rewritten.
+- STILL NEEDS WORK — These changes are on the default branch, but no new version or GitHub release was published. Existing installed copies need to be updated from `main` and tried on the actual computer or phone.
 
 ## Repo layout
 
