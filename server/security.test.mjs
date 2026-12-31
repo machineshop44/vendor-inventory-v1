@@ -115,14 +115,22 @@ describe('this computer only (default)', () => {
     assert.equal(bare.status, 403)
     assert.equal(bare.body.code, 'confirm_required')
 
-    const wrong = await call(server, 'POST', '/api/confirm', { body: { action: 'clear' } })
+    const wrong = await call(server, 'POST', '/api/confirm', { body: { action: 'clear', target: id } })
     const mismatch = await call(server, 'DELETE', `/api/sites/${id}`, { headers: { 'X-Confirm-Token': wrong.body.token } })
     assert.equal(mismatch.status, 403)
 
     const backups = path.join(server.base, 'data', 'backups')
     assert.equal(fs.existsSync(backups) ? fs.readdirSync(backups).length : 0, 0)
 
-    const token = await call(server, 'POST', '/api/confirm', { body: { action: 'delete-site' } })
+    // A site change must name its site, and a token for one site cannot be used on another.
+    const noTarget = await call(server, 'POST', '/api/confirm', { body: { action: 'delete-site' } })
+    assert.equal(noTarget.status, 400)
+    const other = await call(server, 'POST', '/api/sites', { body: { name: 'Other site' } })
+    const otherToken = await call(server, 'POST', '/api/confirm', { body: { action: 'delete-site', target: other.body.id } })
+    const crossSite = await call(server, 'DELETE', `/api/sites/${id}`, { headers: { 'X-Confirm-Token': otherToken.body.token } })
+    assert.equal(crossSite.status, 403)
+
+    const token = await call(server, 'POST', '/api/confirm', { body: { action: 'delete-site', target: id } })
     const done = await call(server, 'DELETE', `/api/sites/${id}`, { headers: { 'X-Confirm-Token': token.body.token } })
     assert.equal(done.status, 200)
 
@@ -183,5 +191,38 @@ describe('shared on the network (--lan)', () => {
     assert.equal(last.status, 429)
     const right = await call(server, 'POST', '/api/login', { body: { code: server.code } })
     assert.equal(right.status, 429)
+  })
+})
+
+describe('confirmation tokens are tied to the signed-in session (--lan)', () => {
+  let server
+  before(async () => { server = await start(['--lan']) })
+  after(() => server.stop())
+
+  async function signIn() {
+    const res = await fetch(`${server.origin}/api/login`, { method: 'POST', headers: json, body: JSON.stringify({ code: server.code }) })
+    assert.equal(res.status, 200)
+    return (await res.json()).token
+  }
+
+  test('a token handed to one session cannot be used by another session', async () => {
+    const a = { Authorization: `Bearer ${await signIn()}` }
+    const b = { Authorization: `Bearer ${await signIn()}` }
+    const made = await call(server, 'POST', '/api/sites', { body: { name: 'Shared site' }, headers: a })
+    assert.equal(made.status, 200)
+    const id = made.body.id
+
+    const issued = await call(server, 'POST', '/api/confirm', { body: { action: 'delete-site', target: id }, headers: a })
+    assert.equal(issued.status, 200)
+    const stolen = await call(server, 'DELETE', `/api/sites/${id}`, { headers: { ...b, 'X-Confirm-Token': issued.body.token } })
+    assert.equal(stolen.status, 403)
+
+    const again = await call(server, 'POST', '/api/confirm', { body: { action: 'delete-site', target: id }, headers: a })
+    const own = await call(server, 'DELETE', `/api/sites/${id}`, { headers: { ...a, 'X-Confirm-Token': again.body.token } })
+    assert.equal(own.status, 200)
+  })
+
+  test('prints a plain-HTTP warning when sharing is on', () => {
+    assert.match(server.output(), /plain HTTP/)
   })
 })

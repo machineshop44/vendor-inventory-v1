@@ -13,10 +13,10 @@ export class ApiError extends Error {
 }
 
 // Removing or replacing data needs a one-time token that the server hands out just before the change.
-export async function confirmed(action: 'import' | 'delete-site' | 'clear' | 'remove'): Promise<Record<string, string>> {
+export async function confirmed(action: 'import' | 'delete-site' | 'clear' | 'remove', target?: number): Promise<Record<string, string>> {
   const { token } = await api<{ token: string }>('/api/confirm', {
     method: 'POST',
-    body: JSON.stringify({ action }),
+    body: JSON.stringify(target == null ? { action } : { action, target }),
   })
   return { 'X-Confirm-Token': token }
 }

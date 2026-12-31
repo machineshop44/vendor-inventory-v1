@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "node --watch-path=server server/index.mjs",
     "lan": "node --watch-path=server server/index.mjs --lan",
-    "test": "node --test server/security.test.mjs",
+    "test": "node --test server/security.test.mjs server/db.test.mjs",
     "build": "tsc -p tsconfig.app.json --noEmit && vite build",
     "start": "node server/index.mjs --prod",
     "start:lan": "node server/index.mjs --prod --lan",

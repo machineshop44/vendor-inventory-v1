@@ -21,3 +21,16 @@ Clean, task-first design: big Receiving/Using mode switch with `role="radio"`/`a
 
 ### Keep or abandon? — **Keep-but-narrow**
 What it does: scan parts in/out per site with vendor/model/ticket, monthly report, Excel/JSON copies, optional LAN sharing — deliberately tiny. Mature alternatives: **InvenTree** (MIT, actively maintained, parts/stock locations/suppliers/BOMs/barcode + mobile app) and Grocy/Odoo/Snipe-IT for adjacent jobs. InvenTree is strictly more capable, but it's a Django/Postgres-style deployment with a much heavier data model; migrating means running a server stack to replace a double-click app, and you'd lose the exact ticket/monthly-Excel workflow. Verdict: keep it for this niche; narrow future work to reliability/security (above) rather than growing toward InvenTree's feature set. Revisit abandoning for InvenTree only if you need multi-user accounts, purchase orders, BOMs, or serialized stock.
+
+## 2026-12-31 safe-fix pass
+
+- DONE — CSV formula injection: text cells in the inventory and monthly CSV exports that start with `=`, `+`, `-`, `@`, tab or CR (or spaces followed by one of those) now get a leading apostrophe, so spreadsheets treat them as plain text. Barcodes keep their intentional `="..."` text format, and number columns are unchanged. Tests in `server/db.test.mjs`.
+- DONE — LAN plain-HTTP warning: when sharing is on (`--lan`), the server window prints a warning, and the app shows a clear notice above the access-code screen and the main screen saying sharing is unencrypted and should only be used on trusted Wi-Fi, never port-forwarded. Encryption (HTTPS) itself was not added.
+- DONE — Confirmation tokens: destructive actions already required one-time confirmation tokens. They are now also tied to the signed-in browser session and, for delete site / clear site / remove items, to the site they were requested for, so a leaked token cannot be replayed by another session or against another site. Imports are capped at 1,000 sites, 50,000 parts and 200,000 scans; quantities above 1,000,000, oversized ids, and impossible dates are rejected. The 4 MB request limit still applies. Tests added.
+- DONE — Tests for `server/db.mjs`: `server/db.test.mjs` covers CSV neutralization, normal text, negative counts, import round-trip, row/qty/id limits, bad timestamps, and that a rejected import changes nothing. `npm test` runs both test files.
+
+Still open from the 2026-12-30 audit (not part of this pass): plaintext Excel/JSON copies in Documents, the unauthenticated portable download in LAN mode, full paths from `/api/data-file`, the portable HTML drifting from the server app (its import has no new limits), and shorter LAN sessions.
+
+## Repo layout
+
+The default branch `main` is the single source of truth and holds the latest working build. Fix work happens on a short-lived branch, is checked with `npm ci && npm test && npm run build`, and is merged back into `main` through a pull request.
