@@ -32,6 +32,7 @@ export default function App() {
   const [siteId, setSiteId] = useState<number | null>(null)
   const [page, setPage] = useState<Page>('scan')
   const [shareUrls, setShareUrls] = useState<string[]>([])
+  const [lan, setLan] = useState(false)
   const [dataVersion, setDataVersion] = useState(0)
 
   useEffect(() => {
@@ -64,6 +65,12 @@ export default function App() {
   }, [siteId])
 
   useEffect(() => {
+    api<{ lan?: boolean }>('/api/status')
+      .then((data) => setLan(data.lan === true))
+      .catch(() => setLan(false))
+  }, [])
+
+  useEffect(() => {
     api<{ urls: string[] }>('/api/share')
       .then((data) => setShareUrls(data.urls))
       .catch(() => setShareUrls([]))
@@ -94,7 +101,7 @@ export default function App() {
 
   async function deleteSite() {
     if (siteId == null) return
-    await api(`/api/sites/${siteId}`, { method: 'DELETE', headers: await confirmed('delete-site') })
+    await api(`/api/sites/${siteId}`, { method: 'DELETE', headers: await confirmed('delete-site', siteId) })
     const next = sites.filter((item) => item.id !== siteId)
     setSites(next)
     setSiteId(next[0]?.id ?? null)
@@ -123,6 +130,7 @@ export default function App() {
       </header>
       <main>
         {status === 'loading' && <p className="quiet">Opening the inventory…</p>}
+        {lan && (status === 'login' || status === 'ready') && <LanWarning />}
         {status === 'login' && (
           <Login onDone={() => { setStatus('loading'); setLoadKey((key) => key + 1) }} />
         )}
@@ -150,6 +158,16 @@ export default function App() {
         )}
       </footer>
     </div>
+  )
+}
+
+// LAN sharing has no encryption, so say so plainly wherever the access code is typed or the share links are shown.
+function LanWarning() {
+  return (
+    <p className="lan-warning" role="note">
+      Shared over this Wi-Fi without encryption. The access code and sign-in can be read by others on the same network,
+      so only share on a Wi-Fi network you trust, and never forward this app to the internet.
+    </p>
   )
 }
 
@@ -610,7 +628,7 @@ function ScanPage({ site }: { site: Site }) {
   async function onRemove(itemIds: number[]) {
     await api('/api/inventory/remove', {
       method: 'POST',
-      headers: await confirmed('remove'),
+      headers: await confirmed('remove', site.id),
       body: JSON.stringify({ siteId: site.id, itemIds }),
     })
     setResult({ kind: 'idle' })
@@ -618,7 +636,7 @@ function ScanPage({ site }: { site: Site }) {
   }
 
   async function onClear() {
-    await api(`/api/sites/${site.id}/clear`, { method: 'POST', headers: await confirmed('clear') })
+    await api(`/api/sites/${site.id}/clear`, { method: 'POST', headers: await confirmed('clear', site.id) })
     setResult({ kind: 'idle' })
     setRefreshKey((key) => key + 1)
   }

@@ -226,25 +226,48 @@ export function createSecurity({ dataDir, lan, access, getPort }) {
     res.json({ lan, signedIn: !lan || isSignedIn(req) })
   }
 
+  // A confirmation is tied to the browser session that asked for it (hashed, never stored in clear)
+  // and, for site changes, to the site it was asked for.
+  function sessionKey(req) {
+    if (!lan) return 'local'
+    return crypto.createHash('sha256').update(sessionToken(req)).digest('hex')
+  }
+
+  function cleanTarget(value) {
+    const id = Number(value)
+    return Number.isInteger(id) && id > 0 ? String(id) : null
+  }
+
   function issueConfirm(req, res) {
     const action = req.body?.action
     if (!CONFIRM_ACTIONS.includes(action)) {
       res.status(400).json({ error: 'Unknown action.' })
       return
     }
+    let target = null
+    if (action !== 'import') {
+      target = cleanTarget(req.body?.target)
+      if (target == null) {
+        res.status(400).json({ error: 'That change needs to be confirmed again. Try it again.' })
+        return
+      }
+    }
     const now = Date.now()
     for (const [key, value] of confirms) if (value.expires <= now) confirms.delete(key)
     const token = crypto.randomBytes(24).toString('hex')
-    confirms.set(token, { action, expires: now + CONFIRM_MS })
+    confirms.set(token, { action, target, session: sessionKey(req), expires: now + CONFIRM_MS })
     res.json({ token })
   }
 
-  function consumeConfirm(req, action) {
+  function consumeConfirm(req, action, target) {
     const token = String(req.headers['x-confirm-token'] ?? '')
     const saved = confirms.get(token)
     if (!saved) return false
     confirms.delete(token)
-    return saved.action === action && saved.expires > Date.now()
+    if (saved.action !== action || saved.expires <= Date.now()) return false
+    if (saved.session !== sessionKey(req)) return false
+    if (action !== 'import' && saved.target !== cleanTarget(target)) return false
+    return true
   }
 
   return {

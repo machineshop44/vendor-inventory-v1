@@ -287,12 +287,33 @@ export function exportData() {
   }
 }
 
+// Ceilings for an imported file, well above any real inventory, so a crafted file cannot poison reports.
+export const IMPORT_LIMITS = { sites: 1000, items: 50000, movements: 200000, qty: 1000000, id: 2147483647 }
+
+// Accepts the app's own "YYYY-MM-DDTHH:MM:SS" stamps (optionally with milliseconds / zone) and real calendar dates only.
+function validStamp(value) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d{1,3})?(Z|[+-]\d{2}:\d{2})?$/.exec(value)
+  if (!m) return false
+  const [year, month, day, hour, minute, second] = m.slice(1, 7).map(Number)
+  if (month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59) return false
+  const days = new Date(Date.UTC(year, month, 0)).getUTCDate()
+  return day >= 1 && day <= days
+}
+
+function validId(id) {
+  return Number.isInteger(id) && id > 0 && id <= IMPORT_LIMITS.id
+}
+
 export function importData(payload) {
   if (!payload || typeof payload !== 'object' || payload.app !== 'Vendor Inventory') {
     throw new HttpError(400, 'That file is not a Vendor Inventory export.')
   }
   if (!Array.isArray(payload.sites) || !Array.isArray(payload.items) || !Array.isArray(payload.movements)) {
     throw new HttpError(400, 'That file is not a Vendor Inventory export.')
+  }
+  if (payload.sites.length > IMPORT_LIMITS.sites || payload.items.length > IMPORT_LIMITS.items
+    || payload.movements.length > IMPORT_LIMITS.movements) {
+    throw new HttpError(400, 'That file is too big to import.')
   }
 
   const sites = []
@@ -302,11 +323,14 @@ export function importData(payload) {
     const id = Number(row?.id)
     const name = cleanText(row?.name, 60, 'Site name')
     const nameKey = name.toLowerCase()
-    if (!Number.isInteger(id) || id <= 0 || !name || siteIds.has(id) || siteNames.has(nameKey)) {
+    if (!validId(id) || !name || siteIds.has(id) || siteNames.has(nameKey)) {
       throw new HttpError(400, 'That file has a site that cannot be read.')
     }
     siteIds.add(id)
     siteNames.add(nameKey)
+    if (row.createdAt != null && row.createdAt !== '' && (typeof row.createdAt !== 'string' || !validStamp(row.createdAt))) {
+      throw new HttpError(400, 'That file has a site that cannot be read.')
+    }
     const createdAt = typeof row.createdAt === 'string' && row.createdAt ? row.createdAt : nowLocal()
     sites.push({ id, name, createdAt })
   }
@@ -322,12 +346,15 @@ export function importData(payload) {
     const model = cleanText(typeof row?.model === 'string' ? row.model : '', 80, 'Model number')
     const unit = cleanText(typeof row?.unit === 'string' && row.unit ? row.unit : 'each', 40, 'Unit') || 'each'
     const codeKey = barcode.toLowerCase()
-    if (!Number.isInteger(id) || id <= 0 || !barcode || barcode.length > 64 || !description || !vendor
+    if (!validId(id) || !barcode || barcode.length > 64 || !description || !vendor
       || itemIds.has(id) || barcodes.has(codeKey)) {
       throw new HttpError(400, 'That file has a part that cannot be read.')
     }
     itemIds.add(id)
     barcodes.add(codeKey)
+    if (row.createdAt != null && row.createdAt !== '' && (typeof row.createdAt !== 'string' || !validStamp(row.createdAt))) {
+      throw new HttpError(400, 'That file has a part that cannot be read.')
+    }
     const createdAt = typeof row.createdAt === 'string' && row.createdAt ? row.createdAt : nowLocal()
     items.push({ id, barcode, description, model, vendor, unit, createdAt })
   }
@@ -341,12 +368,14 @@ export function importData(payload) {
     const direction = row?.direction
     const qty = Number(row?.qty)
     const scannedAt = typeof row?.scannedAt === 'string' ? row.scannedAt : ''
-    if (!Number.isInteger(id) || id <= 0 || movementIds.has(id) || !siteIds.has(siteId) || !itemIds.has(itemId)) {
+    if (!validId(id) || movementIds.has(id) || !siteIds.has(siteId) || !itemIds.has(itemId)) {
       throw new HttpError(400, 'That file has a scan that cannot be read.')
     }
     if (direction !== 'in' && direction !== 'out') throw new HttpError(400, 'That file has a scan that cannot be read.')
-    if (!Number.isInteger(qty) || qty <= 0) throw new HttpError(400, 'That file has a scan that cannot be read.')
-    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(scannedAt)) {
+    if (!Number.isInteger(qty) || qty <= 0 || qty > IMPORT_LIMITS.qty) {
+      throw new HttpError(400, 'That file has a scan that cannot be read.')
+    }
+    if (!validStamp(scannedAt)) {
       throw new HttpError(400, 'That file has a scan that cannot be read.')
     }
     movementIds.add(id)
@@ -668,8 +697,12 @@ export function report({ siteId, month, sort }) {
   }
 }
 
+// Spreadsheet programs run a cell that starts with = + - @ (or a tab/CR) as a formula.
+// A leading apostrophe keeps such text as plain text when the CSV is opened.
 function csvText(value) {
-  return `"${String(value ?? '').replaceAll('"', '""')}"`
+  let text = String(value ?? '')
+  if (/^[=+\-@\t\r]/.test(text) || /^\s+[=+\-@]/.test(text)) text = "'" + text
+  return `"${text.replaceAll('"', '""')}"`
 }
 
 function csvBarcode(value) {

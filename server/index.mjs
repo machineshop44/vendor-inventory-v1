@@ -44,9 +44,9 @@ const access = lan ? loadAccess(dataDir, { reset: process.argv.includes('--new-c
 const security = createSecurity({ dataDir, lan, access, getPort: () => port })
 
 // Backs up, checks the one-time confirmation, and writes the audit entry for changes that remove or replace data.
-function destructive(action, detail) {
+function destructive(action, detail, target = () => undefined) {
   return (req, res, next) => {
-    if (!security.consumeConfirm(req, action)) {
+    if (!security.consumeConfirm(req, action, target(req))) {
       res.status(403).json({ error: 'That change needs to be confirmed again. Try it again.', code: 'confirm_required' })
       return
     }
@@ -139,19 +139,19 @@ app.patch('/api/sites/:id', send((req) => renameSite(req.params.id, req.body?.na
 
 app.delete(
   '/api/sites/:id',
-  destructive('delete-site', (req) => `site ${req.params.id}`),
+  destructive('delete-site', (req) => `site ${req.params.id}`, (req) => req.params.id),
   send((req) => deleteSite(req.params.id), { persist: true }),
 )
 
 app.post(
   '/api/sites/:id/clear',
-  destructive('clear', (req) => `site ${req.params.id}`),
+  destructive('clear', (req) => `site ${req.params.id}`, (req) => req.params.id),
   send((req) => clearInventory(req.params.id), { persist: true }),
 )
 
 app.post(
   '/api/inventory/remove',
-  destructive('remove', (req) => `site ${req.body?.siteId}, ${Array.isArray(req.body?.itemIds) ? req.body.itemIds.length : 0} items`),
+  destructive('remove', (req) => `site ${req.body?.siteId}, ${Array.isArray(req.body?.itemIds) ? req.body.itemIds.length : 0} items`, (req) => req.body?.siteId),
   send((req) => removeInventory(req.body?.siteId, req.body?.itemIds), { persist: true }),
 )
 
@@ -264,6 +264,8 @@ const server = app.listen(requestedPort, lan ? '0.0.0.0' : '127.0.0.1', () => {
   console.log(buildName)
   if (lan) {
     for (const url of shareUrls(port)) console.log(`  ${url}`)
+    console.log('WARNING: sharing uses plain HTTP. The access code and sign-in travel unencrypted,')
+    console.log('         so use this only on a Wi-Fi network you trust, and never forward this port to the internet.')
     if (access.code) {
       console.log(`Access code            ${access.code}`)
       console.log('                       Write it down. It is shown only this once. Start with --new-code to make a new one.')
